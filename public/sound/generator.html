@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>소리 발생기</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/sound/sound.css">
+</head>
+<body>
+  <header class="bar">
+    <a href="/sound/">← 도구</a>
+    <h1>🎵 소리 발생기</h1>
+    <div class="spacer"></div>
+  </header>
+
+  <main class="wrap">
+    <div class="card">
+      <div class="big-readout">
+        <div><span class="num" id="readout">440</span><span class="unit">Hz</span></div>
+        <div class="sub" id="readoutSub">정지</div>
+      </div>
+      <div class="progress hidden" id="progressWrap"><i id="progress"></i></div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button id="tabSweep" class="on" role="tab">스윕 (구간 자동)</button>
+      <button id="tabFixed" role="tab">고정 진동수</button>
+    </div>
+
+    <!-- 스윕 -->
+    <section class="card" id="sweepPanel">
+      <h2>진동수 구간</h2>
+      <div class="row">
+        <label class="field grow">시작 (Hz)<input type="number" id="sweepFrom" value="200" min="20" max="20000" step="1" inputmode="decimal"></label>
+        <button class="small" id="swapBtn" title="시작과 끝 바꾸기 — 내려가는 스윕" style="align-self:flex-end">⇄</button>
+        <label class="field grow">끝 (Hz)<input type="number" id="sweepTo" value="1200" min="20" max="20000" step="1" inputmode="decimal"></label>
+      </div>
+      <div class="row">
+        <label class="field grow">빠르기 (Hz/초)<input type="number" id="sweepRate" value="10" min="0.5" max="2000" step="0.5" inputmode="decimal"></label>
+        <div class="row" style="align-self:flex-end;gap:6px">
+          <button class="small rate" data-rate="5">느리게 5</button>
+          <button class="small rate" data-rate="10">보통 10</button>
+          <button class="small rate" data-rate="25">빠르게 25</button>
+        </div>
+      </div>
+      <div class="row">
+        <label class="field grow">시작 전 대기 (초)<input type="number" id="sweepDelay" value="3" min="0" max="30" step="1" inputmode="numeric"></label>
+        <label class="field grow">반복
+          <select id="sweepRepeat">
+            <option value="once">한 번</option>
+            <option value="pingpong">올라갔다 내려오기</option>
+            <option value="loop">계속 반복</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint" id="sweepInfo" style="margin-top:10px"></p>
+    </section>
+
+    <!-- 고정 -->
+    <section class="card hidden" id="fixedPanel">
+      <h2>진동수</h2>
+      <div class="row">
+        <label class="field grow">진동수 (Hz)<input type="number" id="fixedFreq" value="440" min="20" max="20000" step="0.1" inputmode="decimal"></label>
+      </div>
+      <input type="range" id="fixedSlider" min="0" max="1000" value="500" aria-label="진동수 슬라이더" style="margin-top:8px">
+      <div class="row" style="justify-content:center;gap:6px">
+        <button class="small step" data-step="-10">−10</button>
+        <button class="small step" data-step="-1">−1</button>
+        <button class="small step" data-step="-0.1">−0.1</button>
+        <button class="small step" data-step="0.1">+0.1</button>
+        <button class="small step" data-step="1">+1</button>
+        <button class="small step" data-step="10">+10</button>
+      </div>
+      <p class="hint" style="margin-top:8px">슬라이더 범위: <span id="sliderRange"></span> · 재생 중에도 바로 바뀌어요.</p>
+    </section>
+
+    <section class="card">
+      <h2>음량</h2>
+      <div class="row">
+        <input type="range" id="volume" min="1" max="100" value="30" class="grow" aria-label="음량">
+        <b id="volumeLabel" style="width:48px;text-align:right">30%</b>
+      </div>
+      <p class="hint">작은 음량부터 시작하세요. 측정하는 동안에는 음량을 바꾸지 마세요(세기를 비교할 수 없어져요). 기기 자체 음량도 고정해 두세요.</p>
+    </section>
+
+    <div class="row" style="position:sticky;bottom:12px">
+      <button class="primary grow" id="playBtn" style="min-height:60px;font-size:18px">▶ 재생</button>
+    </div>
+    <p class="notice" id="msg" style="margin-top:12px">화면이 꺼지지 않게 해 두고, 다른 앱의 소리는 꺼 주세요.</p>
+  </main>
+
+  <script type="module" src="/sound/generator.js"></script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>소리 측정기</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/sound/sound.css">
+</head>
+<body>
+  <header class="bar">
+    <a href="/sound/">← 도구</a>
+    <h1>🎙️ 소리 측정기</h1>
+    <div class="spacer"></div>
+    <button class="small" id="micBtn">🎙️ 마이크 켜기</button>
+  </header>
+
+  <main class="wrap">
+    <p class="notice hidden" id="micInfo"></p>
+
+    <section class="card">
+      <div class="stats">
+        <div class="stat"><div class="k">들리는 진동수</div><div class="v" id="vFreq">—<small>Hz</small></div></div>
+        <div class="stat"><div class="k">그 진동수의 세기</div><div class="v" id="vLevel">—<small>dB</small></div></div>
+        <div class="stat"><div class="k">전체 소리 크기</div><div class="v" id="vRms">—<small>dB</small></div></div>
+        <div class="stat"><div class="k">주변 소음보다</div><div class="v" id="vSnr">—<small>dB</small></div></div>
+      </div>
+      <p class="hint" style="margin-top:8px">세기는 이 기기 마이크 기준의 <b>상대값(dBFS, 0이 최대)</b>이에요. 기기마다 기준이 달라서 소음계의 dB와는 다릅니다. 같은 기기·같은 위치에서 잰 값끼리만 비교하세요.</p>
+    </section>
+
+    <section class="card">
+      <div class="row" style="margin-bottom:8px">
+        <h2 style="margin:0">실시간 스펙트럼</h2>
+        <div class="grow"></div>
+        <label class="field" style="flex-direction:row;align-items:center;gap:6px">범위
+          <input type="number" id="bandLo" value="100" min="20" max="20000" style="width:90px" inputmode="numeric">
+          ~
+          <input type="number" id="bandHi" value="2000" min="20" max="20000" style="width:90px" inputmode="numeric">
+          Hz
+        </label>
+      </div>
+      <canvas class="plot" id="specCanvas" height="160"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="row" style="margin-bottom:8px">
+        <h2 style="margin:0">진동수 – 세기 그래프</h2>
+        <div class="grow"></div>
+        <button class="primary" id="recBtn" disabled>● 기록 시작</button>
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <label class="field grow">이번 기록 이름<input type="text" id="runName" placeholder="예: 파이프 없이 / 파이프 57 cm 1회"></label>
+        <label class="field" style="width:150px">최소 신호 (소음보다)
+          <select id="snrMin">
+            <option value="6">6 dB</option>
+            <option value="10">10 dB</option>
+            <option value="15" selected>15 dB</option>
+            <option value="20">20 dB</option>
+          </select>
+        </label>
+      </div>
+      <div class="row" id="runChips" style="margin-bottom:8px;gap:6px"></div>
+      <canvas class="plot" id="sweepCanvas" height="300"></canvas>
+      <p class="hint" style="margin-top:6px">기록 중에는 들리는 소리의 진동수(가로)와 세기(세로)가 점으로 쌓여요. 발생기에서 스윕을 틀면 곡선이 그려집니다. 소음보다 충분히 크지 않은 순간은 기록하지 않아요.<br>그래프를 누르면 그 근처의 가장 높은 점이 <b>공명 진동수 후보</b>로 표시돼요.</p>
+      <div class="row" style="margin-top:8px">
+        <button class="small" id="fitBtn">축 맞추기</button>
+        <button class="small" id="suggestBtn">피크 후보 찾아 주기</button>
+        <div class="grow"></div>
+        <button class="small" id="pngBtn">그래프 이미지 저장</button>
+        <button class="small" id="csvBtn">기록 CSV 저장</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="margin-bottom:6px">
+        <h2 style="margin:0">공명 진동수 후보</h2>
+        <div class="grow"></div>
+        <button class="small" id="peaksCsvBtn">후보 CSV 저장</button>
+        <button class="small" id="clearPeaksBtn">모두 지우기</button>
+      </div>
+      <table class="list">
+        <thead><tr><th>#</th><th>기록</th><th>진동수 (Hz)</th><th>세기 (dB)</th><th>모드 n</th><th></th></tr></thead>
+        <tbody id="peakRows"><tr><td colspan="6" style="color:var(--text-dim)">그래프를 눌러 피크를 고르세요.</td></tr></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script type="module" src="/sound/meter.js"></script>
+</body>
+</html>
