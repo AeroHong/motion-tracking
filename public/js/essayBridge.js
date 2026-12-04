@@ -40,6 +40,8 @@ const ESSAY_ORIGINS = [
 
 const STORAGE_KEY = 'essayBridge';
 const SUPPORTED_MODES = ['free'];
+// 소리 측정기(/sound/meter.html)는 따로 보관한다 — 같은 탭에서 영상 분석 앱을 열어도 과제가 섞이지 않게
+export const SOUND_BRIDGE = { modes: ['resonance'], storageKey: 'essayBridgeSound' };
 
 let essayApp = null, essayAuth = null, essayDb = null, essayStorage = null;
 let bridge = null;      // { assignmentId, mode, returnUrl }
@@ -59,26 +61,28 @@ function _safeReturnUrl(raw) {
  * 보관한다 — SW 자동 새로고침이나 강제 새로고침(?_r=) 뒤에도 과제 연결이 유지되게.
  * @returns {{assignmentId, mode, returnUrl}|null}
  */
-export function readBridgeParams() {
+export function readBridgeParams({ modes = SUPPORTED_MODES, storageKey = STORAGE_KEY } = {}) {
+  _storageKey = storageKey;
   const p = new URLSearchParams(location.search);
   const aid = p.get('assignment');
   if (aid && /^[A-Za-z0-9_-]{1,64}$/.test(aid)) {
-    const mode = SUPPORTED_MODES.includes(p.get('mode')) ? p.get('mode') : 'free';
+    const mode = modes.includes(p.get('mode')) ? p.get('mode') : modes[0];
     bridge = { assignmentId: aid, mode, returnUrl: _safeReturnUrl(p.get('return')) };
-    try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bridge)); } catch { /* 저장 불가 환경 */ }
+    try { sessionStorage.setItem(storageKey, JSON.stringify(bridge)); } catch { /* 저장 불가 환경 */ }
     history.replaceState(null, '', location.pathname);
     return bridge;
   }
-  try { bridge = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null'); } catch { bridge = null; }
+  try { bridge = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch { bridge = null; }
   return bridge;
 }
+let _storageKey = STORAGE_KEY;
 
 export function getBridge() { return bridge; }
 
 /** 과제 연결 해제 — 이 탭에서 다시 일반 모드로 쓰고 싶을 때 */
 export function clearBridge() {
   bridge = null; assignment = null;
-  try { sessionStorage.removeItem(STORAGE_KEY); } catch { /* 무시 */ }
+  try { sessionStorage.removeItem(_storageKey); } catch { /* 무시 */ }
 }
 
 // ─── essay 프로젝트 연결 ─────────────────────────────────────
@@ -229,6 +233,64 @@ export async function submitExperimentResult(r) {
         y: +(p.relYCm?.toFixed(3)  ?? 0),
       })),
       fit: r.fit || null,
+      attemptCount: increment(1),
+      updatedAt:    serverTimestamp(),
+      ...(exists ? {} : { createdAt: serverTimestamp() }),
+    }, { merge: true });
+  } catch (e) {
+    if (e?.code === 'permission-denied' || e?.code === 'storage/unauthorized') {
+      throw new Error('보고서를 이미 제출했거나 과제가 마감되어 실험 결과를 바꿀 수 없습니다.\n수정이 필요하면 선생님께 "재열기"를 요청하세요.');
+    }
+    throw e;
+  }
+}
+
+/**
+ * 소리 측정기 결과 제출 — 진동수-세기 그래프 PNG + 기록 곡선(줄인 것) + 공명 후보.
+ * 같은 문서(experimentResults/{aid}__{uid})·같은 잠금 규칙을 쓰고 tool로 구분한다.
+ * @param {{pngBlob: Blob, studentName: string, runs: Array<{name, color, points: Array<{f, db}>}>,
+ *          peaks: Array<{f, db, n, run}>, band: number[]}} r
+ */
+export async function submitSoundResult(r) {
+  const user = getEssayUser();
+  if (!bridge || !user) throw new Error('과제 계정에 로그인해야 합니다.');
+  if (!assignment) await loadAssignment();
+  if (!assignment) throw new Error('과제를 찾을 수 없습니다. 선생님께 링크를 확인해 달라고 하세요.');
+  if (assignment.status === 'closed') throw new Error('마감된 과제라 실험 결과를 제출할 수 없습니다.');
+
+  const aid  = bridge.assignmentId;
+  const path = `experimentResults/${user.uid}/${aid}/report.png`;
+  const sub = await getDoc(doc(essayDb, 'essaySubmissions', `${aid}__${user.uid}`)).catch(() => null);
+  if (sub?.exists() && sub.data().status === 'submitted') {
+    throw new Error('보고서를 이미 제출해서 실험 결과를 바꿀 수 없습니다.\n수정이 필요하면 선생님께 "재열기"를 요청하세요.');
+  }
+  try {
+    const objRef = ref(essayStorage, path);
+    await uploadBytes(objRef, r.pngBlob, { contentType: 'image/png' });
+    const pngUrl = await getDownloadURL(objRef);
+    const docRef = doc(essayDb, 'experimentResults', `${aid}__${user.uid}`);
+    const exists = (await getDoc(docRef)).exists();
+    await setDoc(docRef, {
+      assignmentId: aid,
+      studentUid:   user.uid,
+      teacherUid:   assignment.createdBy,
+      studentName:  r.studentName || user.displayName || '',
+      studentEmail: (user.email || '').toLowerCase(),
+      tool:         'sound-lab',
+      mode:         bridge.mode,
+      pngPath:      path,
+      pngUrl,
+      reportVersion: 1,
+      layout:       null,
+      band:         r.band || null,
+      runs: r.runs.map(run => ({
+        name: run.name, color: run.color,
+        points: run.points.map(p => ({ f: +p.f.toFixed(2), db: +p.db.toFixed(2) })),
+      })),
+      peaks: r.peaks.map(p => ({
+        f: +p.f.toFixed(2), db: +p.db.toFixed(2), run: p.run || '',
+        n: Number.isFinite(Number(p.n)) && String(p.n).trim() !== '' ? Number(p.n) : null,
+      })),
       attemptCount: increment(1),
       updatedAt:    serverTimestamp(),
       ...(exists ? {} : { createdAt: serverTimestamp() }),

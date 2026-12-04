@@ -3,7 +3,7 @@
 // 발생기와 연결하지 않아도 된다: 지금 들리는 소리의 진동수를 FFT로 직접 알아내 가로축에 쓰므로
 // 발생기에서 스윕을 틀기만 하면 곡선이 그려진다(올림·내림 모두).
 import { createWakeLock, clamp, fmtHz, downloadCsv, downloadBlob, stamp } from './common.js'
-import { findPeak, rmsDb, snapToLocalMax, suggestPeaks } from './analysis.js'
+import { findPeak, rmsDb, snapToLocalMax, suggestPeaks, envelope } from './analysis.js'
 
 const $ = id => document.getElementById(id)
 const COLORS = ['#4a9eff', '#ff6b8a', '#3ddc97', '#ffb547', '#b48cff', '#5ee3e3', '#ff9f5a', '#c3e85b']
@@ -417,6 +417,11 @@ function exportPeaks() {
 }
 
 function exportPng() {
+  makeReportPng().then(b => downloadBlob(`진동수-세기-${stamp()}.png`, b))
+}
+
+/** 보고서·저장용 그래프 이미지(1100×520, 범례 포함) */
+function makeReportPng() {
   const cv = document.createElement('canvas')
   cv.setAttribute('height', '520')
   cv.style.width = '1100px'
@@ -437,7 +442,7 @@ function exportPng() {
     g.fillText(r.name, x + 20, 32)
     x += g.measureText(r.name).width + 44
   }
-  cv.toBlob(b => { downloadBlob(`진동수-세기-${stamp()}.png`, b); cv.remove(); drawSweep() })
+  return new Promise(resolve => cv.toBlob(b => { cv.remove(); drawSweep(); resolve(b) }, 'image/png'))
 }
 
 // ── 화면 연결 ──────────────────────────────────────
@@ -463,10 +468,29 @@ $('pngBtn').onclick = exportPng
 $('clearPeaksBtn').onclick = () => { if (peaks.length && confirm('고른 피크를 모두 지울까요?')) { peaks.length = 0; renderPeaks(); drawSweep() } }
 for (const id of ['bandLo', 'bandHi']) $(id).addEventListener('change', () => { drawSpectrum(); if (!runs.length) drawSweep() })
 window.addEventListener('resize', () => { drawSpectrum(); drawSweep() })
-window.addEventListener('beforeunload', e => { if (runs.some(r => r.points.length)) { e.preventDefault(); e.returnValue = '' } })
+let leaveOk = false // 과제에 제출한 뒤 작성 화면으로 돌아갈 때는 '나가시겠어요?'를 묻지 않는다
+window.addEventListener('beforeunload', e => { if (!leaveOk && runs.some(r => r.points.length)) { e.preventDefault(); e.returnValue = '' } })
 
 drawSpectrum()
 drawSweep()
 
-// 테스트용 상태 읽기
-window.__soundMeter = { runs, peaks, get live() { return live }, get recording() { return recording } }
+/**
+ * 과제 제출(soundBridge.js)과 테스트가 쓰는 창구.
+ * submission(): 보이는 기록을 1 Hz 칸마다 최댓값으로 줄인 곡선 + 공명 후보 + 그래프 이미지
+ */
+window.__soundMeter = {
+  runs, peaks,
+  get live() { return live },
+  get recording() { return recording },
+  allowLeave() { leaveOk = true },
+  async submission() {
+    const shown = runs.filter(r => r.visible && r.points.length)
+    return {
+      runs: shown.map(r => ({ name: r.name, color: r.color, points: envelope(r.points, 1).slice(0, 3000) })),
+      peaks: peaks.filter(p => shown.some(r => r.id === p.runId))
+        .map(p => ({ f: p.f, db: p.db, n: p.n, run: runs.find(r => r.id === p.runId)?.name || '' })),
+      band: band(),
+      pngBlob: await makeReportPng()
+    }
+  }
+}

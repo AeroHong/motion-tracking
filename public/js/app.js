@@ -259,6 +259,8 @@ $('btn-card-classic').addEventListener('click', () => { showScreen('upload'); ch
 $('btn-card-free').addEventListener('click',    () => showScreen('free-upload'));
 $('btn-card-slit').addEventListener('click',    () => { showScreen('slit-upload'); refreshSlitExperiments(); });
 $('btn-card-diff').addEventListener('click',    () => { showScreen('diff-upload'); refreshDiffExperiments(); });
+// 소리 실험 도구는 별도 페이지(/sound/) — 영상 분석 앱 상태와 섞이지 않게 페이지를 옮긴다
+$('btn-card-sound').addEventListener('click',   () => { location.href = '/sound/'; });
 $('btn-back-mode').addEventListener('click',    () => showScreen('mode'));
 
 // freeMotion 모듈 초기화
