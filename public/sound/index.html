@@ -11,8 +11,29 @@
 <body>
   <header class="bar"><a href="/">← Motion Tracker</a><h1>🔊 소리 실험 도구</h1></header>
   <main class="wrap">
-    <p class="hint" style="color:var(--text-dim)">기기 두 대로 실험해요. 한 대는 소리를 내고, 다른 한 대는 소리를 잽니다.</p>
-    <div class="home">
+    <!-- 과제(essay)에서 들어온 경우: 모둠 임무 고르기 (soundHome.js가 보인다) -->
+    <section class="hidden" id="roleView">
+      <div class="card" style="border-color:var(--accent)">
+        <h2 style="margin:0 0 6px">모둠 임무를 나눠요</h2>
+        <p class="hint">기기 두 대로 실험해요. 한 대는 파이프 한쪽 끝에서 소리를 내고(발생기), 다른 한 대는 반대쪽 끝에서 소리를 재요(측정기). 기기마다 내 임무를 고르세요.</p>
+      </div>
+      <div class="home">
+        <a href="/sound/generator.html">
+          <div class="icon">🎵</div>
+          <b>발생기 담당</b>
+          <span>파이프 한쪽 끝에서 소리를 내요. 진동수 구간을 정하고 스윕을 재생해요. 로그인은 필요 없어요.</span>
+        </a>
+        <a href="/sound/meter.html">
+          <div class="icon">🎙️</div>
+          <b>측정기 담당</b>
+          <span>파이프 반대쪽 끝에서 소리를 재요. 진동수-세기 그래프에서 공명 피크를 고르고 <b style="display:inline;font-size:inherit;margin:0">과제에 결과 제출</b>을 눌러요 — 모둠원 모두의 보고서에 들어가요.</span>
+        </a>
+      </div>
+      <p class="hint" style="margin-top:14px;text-align:right"><a href="#" id="roleUnlink" style="color:var(--text-dim)">과제 없이 도구만 쓰기</a></p>
+    </section>
+
+    <p class="hint" id="plainHint" style="color:var(--text-dim)">기기 두 대로 실험해요. 한 대는 소리를 내고, 다른 한 대는 소리를 잽니다.</p>
+    <div class="home" id="plainView">
       <a href="/sound/generator.html">
         <div class="icon">🎵</div>
         <b>소리 발생기</b>
@@ -25,5 +46,6 @@
       </a>
     </div>
   </main>
+  <script type="module" src="/sound/soundHome.js"></script>
 </body>
 </html>
