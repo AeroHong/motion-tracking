@@ -2,7 +2,7 @@
 //
 // 발생기와 연결하지 않아도 된다: 지금 들리는 소리의 진동수를 FFT로 직접 알아내 가로축에 쓰므로
 // 발생기에서 스윕을 틀기만 하면 곡선이 그려진다(올림·내림 모두).
-import { createWakeLock, clamp, fmtHz, downloadCsv, downloadBlob, stamp } from './common.js'
+import { createWakeLock, clamp, fmtHz, downloadCsv, downloadBlob, stamp, inAppBrowser } from './common.js'
 import { findPeak, rmsDb, snapToLocalMax, suggestPeaks, envelope, cleanRun } from './analysis.js'
 
 const $ = id => document.getElementById(id)
@@ -109,6 +109,7 @@ function loop() {
   }
   if (recording && live && live.snr >= snrMin()) {
     current.raw.push({ t: live.t - current.t0, f: live.freq, db: live.level, rms: live.rms })
+    if (performance.now() - lastSaved > 3000) persist() // 기록 중에도 3초마다 — 탭이 갑자기 닫혀도 남게
     drawSweep()
     if (current.points.length % 20 === 0) renderChips()
   }
@@ -320,6 +321,7 @@ function pickAt(evt) {
   peaks.sort((a, c) => a.f - c.f)
   renderPeaks()
   drawSweep()
+  persist()
 }
 
 // ── 기록 ───────────────────────────────────────────
@@ -355,6 +357,7 @@ function toggleRec() {
   }
   renderChips()
   drawSweep()
+  persist()
 }
 
 function renderChips() {
@@ -369,7 +372,7 @@ function renderChips() {
     name.textContent = `${r.name} (${r.points.length})${r === current ? ' · 기록 중' : ''}`
     name.style.cursor = 'pointer'
     name.title = '눌러서 보이기/숨기기'
-    name.onclick = () => { r.visible = !r.visible; renderChips(); drawSweep() }
+    name.onclick = () => { r.visible = !r.visible; renderChips(); drawSweep(); persist() }
     el.appendChild(name)
     if (r !== current) {
       const del = document.createElement('button')
@@ -379,7 +382,7 @@ function renderChips() {
         if (!confirm(`'${r.name}' 기록을 지울까요?`)) return
         runs.splice(runs.indexOf(r), 1)
         for (let i = peaks.length - 1; i >= 0; i--) if (peaks[i].runId === r.id) peaks.splice(i, 1)
-        renderChips(); renderPeaks(); drawSweep()
+        renderChips(); renderPeaks(); drawSweep(); persist()
       }
       el.appendChild(del)
     }
@@ -402,12 +405,12 @@ function renderPeaks() {
     const n = document.createElement('input')
     n.type = 'number'; n.min = '1'; n.step = '1'; n.value = p.n; n.inputMode = 'numeric'
     n.placeholder = '?'
-    n.oninput = () => { p.n = n.value }
+    n.oninput = () => { p.n = n.value; persist() }
     tr.children[4].appendChild(n)
     const del = document.createElement('button')
     del.className = 'small'
     del.textContent = '✕'
-    del.onclick = () => { peaks.splice(i, 1); renderPeaks(); drawSweep() }
+    del.onclick = () => { peaks.splice(i, 1); renderPeaks(); drawSweep(); persist() }
     tr.children[5].appendChild(del)
     tb.appendChild(tr)
   })
@@ -420,17 +423,106 @@ function exportRuns() {
   const rows = []
   for (const r of runs) for (const p of r.points) rows.push([r.name, p.t.toFixed(3), p.f.toFixed(2), p.db.toFixed(2), Number.isFinite(p.rms) ? p.rms.toFixed(2) : ''])
   if (!rows.length) return alert('저장할 기록이 없어요.')
-  downloadCsv(`소리측정-${stamp()}.csv`, ['기록', '시간(s)', '진동수(Hz)', '세기(dBFS)', '전체 크기(dBFS)'], rows)
+  downloadCsv(`소리측정-${stamp()}.csv`, ['기록', '시간(s)', '진동수(Hz)', '세기(dBFS)', '전체 크기(dBFS)'], rows).catch(saveFailed)
 }
 
 function exportPeaks() {
   if (!peaks.length) return alert('고른 피크가 없어요.')
   downloadCsv(`공명후보-${stamp()}.csv`, ['번호', '기록', '진동수(Hz)', '세기(dBFS)', '모드 n'],
-    peaks.map((p, i) => [i + 1, runs.find(r => r.id === p.runId)?.name || '', p.f.toFixed(2), p.db.toFixed(2), p.n]))
+    peaks.map((p, i) => [i + 1, runs.find(r => r.id === p.runId)?.name || '', p.f.toFixed(2), p.db.toFixed(2), p.n])).catch(saveFailed)
 }
 
 function exportPng() {
-  makeReportPng().then(b => downloadBlob(`진동수-세기-${stamp()}.png`, b))
+  if (!runs.some(r => r.visible && r.points.length)) return alert('저장할 기록이 없어요. 기록을 만들고(보이게 켜 두고) 다시 눌러 주세요.')
+  makeReportPng().then(b => downloadBlob(`진동수-세기-${stamp()}.png`, b)).catch(saveFailed)
+}
+
+function saveFailed(e) {
+  console.error('파일 저장 실패:', e)
+  const app = inAppBrowser()
+  alert(app
+    ? `${app} 안에서 연 화면이라 파일을 저장하지 못했어요. 오른쪽 위 메뉴 → '다른 브라우저로 열기'(Chrome·Safari)를 눌러 주세요. 측정 기록은 이 기기에 자동 저장돼 있어요.`
+    : `파일을 저장하지 못했어요 (${e?.message || e}). 측정 기록은 이 기기에 자동 저장돼 있으니, 새로고침해도 남아 있어요.`)
+}
+
+// ── 자동 저장 ──────────────────────────────────────
+// 기록·공명 후보를 이 기기(localStorage)에 계속 담아 둔다. 새로고침·탭 닫힘·앱 전환으로 페이지가 다시 열려도
+// 그대로 불러온다. 지우는 건 학생이 [모두 지우고 새로 시작]을 누를 때뿐.
+const SAVE_KEY = 'soundMeter.session.v1'
+let lastSaved = 0
+let saveWarned = false
+
+function serialize(withRaw) {
+  const pack = arr => arr.map(p => [+p.t.toFixed(3), +p.f.toFixed(2), +p.db.toFixed(2), Number.isFinite(p.rms) ? +p.rms.toFixed(1) : null])
+  return JSON.stringify({
+    v: 1, savedAt: Date.now(),
+    runs: runs.map(r => ({ id: r.id, name: r.name, color: r.color, visible: r.visible, raw: pack(withRaw ? r.raw : r.points) })),
+    peaks: peaks.map(p => ({ runId: p.runId, f: p.f, db: p.db, n: p.n }))
+  })
+}
+
+const saveListeners = [] // 과제 연결(soundBridge.js)이 DB 저장에 쓴다
+function persist() {
+  lastSaved = performance.now()
+  for (const fn of saveListeners) { try { fn() } catch (e) { console.warn(e) } }
+  try {
+    if (!runs.length && !peaks.length) { localStorage.removeItem(SAVE_KEY); return }
+    try {
+      localStorage.setItem(SAVE_KEY, serialize(true))
+    } catch {
+      localStorage.setItem(SAVE_KEY, serialize(false)) // 공간이 모자라면 정리된 곡선만
+    }
+  } catch (e) {
+    console.warn('자동 저장 실패:', e)
+    if (!saveWarned) {
+      saveWarned = true
+      info('⚠ 이 기기에 자동 저장을 하지 못했어요(저장 공간 부족 또는 시크릿 모드). 측정이 끝나면 꼭 "기록 CSV 저장"이나 과제 제출을 해 주세요.', 'warn')
+    }
+  }
+}
+
+/** 서버(DB)에 저장했던 기록 불러오기 — 이 기기에 기록이 없을 때만 */
+function loadSnapshot(data) {
+  if (recording || runs.length || !data?.runs?.length) return false
+  for (const r of data.runs) {
+    const pts = (r.f || []).map((f, i) => ({ t: r.t?.[i] ?? i * 0.01, f, db: r.db[i], rms: NaN }))
+    runs.push({ id: r.id, name: r.name, color: r.color, visible: r.visible !== false, t0: 0, raw: pts, points: pts })
+  }
+  for (const p of data.peaks || []) if (runs.some(r => r.id === p.runId)) peaks.push({ runId: p.runId, f: p.f, db: p.db, n: p.n ?? '' })
+  const when = data.savedAt ? new Date(data.savedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  $('restoreText').textContent = `과제 계정에 저장된 기록 ${runs.length}개, 공명 후보 ${peaks.length}개를 불러왔어요${when ? ` (${when} 저장)` : ''}.`
+  $('restoreInfo').classList.remove('hidden')
+  view = null
+  persist()
+  renderChips(); renderPeaks(); drawSweep()
+  return true
+}
+
+function restore() {
+  let data
+  try { data = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') } catch { data = null }
+  if (!data?.runs?.length) return
+  for (const r of data.runs) {
+    const raw = (r.raw || []).map(([t, f, db, rms]) => ({ t, f, db, rms: rms ?? NaN }))
+    const run = { id: r.id, name: r.name, color: r.color, visible: r.visible !== false, t0: 0, raw, points: raw }
+    applyClean(run)
+    runs.push(run)
+  }
+  for (const p of data.peaks || []) if (runs.some(r => r.id === p.runId)) peaks.push({ ...p })
+  const when = new Date(data.savedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  $('restoreText').textContent = `이 기기에 저장된 기록 ${runs.length}개, 공명 후보 ${peaks.length}개를 불러왔어요 (${when} 저장).`
+  $('restoreInfo').classList.remove('hidden')
+}
+
+function resetAll() {
+  if (recording) return alert('기록을 먼저 멈춰 주세요.')
+  if (!confirm('기록과 공명 후보를 모두 지우고 새로 시작할까요? 되돌릴 수 없어요.')) return
+  runs.length = 0
+  peaks.length = 0
+  view = null
+  persist()
+  $('restoreInfo').classList.add('hidden')
+  renderChips(); renderPeaks(); drawSweep()
 }
 
 /** 보고서·저장용 그래프 이미지(1100×520, 범례 포함) */
@@ -473,23 +565,34 @@ $('suggestBtn').onclick = () => {
     peaks.push({ runId: p.run.id, f: p.f, db: p.db, n: '' })
   }
   peaks.sort((a, c) => a.f - c.f)
-  renderPeaks(); drawSweep()
+  renderPeaks(); drawSweep(); persist()
 }
 $('csvBtn').onclick = exportRuns
 $('peaksCsvBtn').onclick = exportPeaks
 $('pngBtn').onclick = exportPng
-$('clearPeaksBtn').onclick = () => { if (peaks.length && confirm('고른 피크를 모두 지울까요?')) { peaks.length = 0; renderPeaks(); drawSweep() } }
+$('clearPeaksBtn').onclick = () => { if (peaks.length && confirm('고른 피크를 모두 지울까요?')) { peaks.length = 0; renderPeaks(); drawSweep(); persist() } }
 $('cleanOn').addEventListener('change', () => {
   for (const r of runs) if (r !== current) applyClean(r)
   renderChips(); drawSweep()
 })
+$('resetBtn').onclick = resetAll
+// 화면을 떠나거나 다른 앱으로 넘어갈 때도 한 번 더 저장(휴대폰은 숨겨진 탭을 말없이 닫기도 한다)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persist() })
+window.addEventListener('pagehide', persist)
 for (const id of ['bandLo', 'bandHi']) $(id).addEventListener('change', () => { drawSpectrum(); if (!runs.length) drawSweep() })
 window.addEventListener('resize', () => { drawSpectrum(); drawSweep() })
 let leaveOk = false // 과제에 제출한 뒤 작성 화면으로 돌아갈 때는 '나가시겠어요?'를 묻지 않는다
 window.addEventListener('beforeunload', e => { if (!leaveOk && runs.some(r => r.points.length)) { e.preventDefault(); e.returnValue = '' } })
 
+restore()
+renderChips()
+renderPeaks()
 drawSpectrum()
 drawSweep()
+{
+  const app = inAppBrowser()
+  if (app) info(`⚠ ${app} 안에서 열렸어요. 이 화면에서는 마이크나 파일 저장이 안 될 수 있어요. 메뉴 → '다른 브라우저로 열기'(Chrome·Safari)를 눌러 주세요.`, 'warn')
+}
 
 /**
  * 과제 제출(soundBridge.js)과 테스트가 쓰는 창구.
@@ -500,6 +603,19 @@ window.__soundMeter = {
   get live() { return live },
   get recording() { return recording },
   allowLeave() { leaveOk = true },
+  /** 저장할 때마다 불린다(기록 중엔 3초마다) */
+  onSave(fn) { saveListeners.push(fn) },
+  /** DB 저장용: 기록마다 정리된 점(시간 순)을 평행 배열로 + 공명 후보 */
+  snapshot() {
+    return {
+      runs: runs.filter(r => r !== current && r.points.length).map(r => ({
+        id: r.id, name: r.name, color: r.color, visible: r.visible,
+        t: r.points.map(p => +p.t.toFixed(2)), f: r.points.map(p => +p.f.toFixed(1)), db: r.points.map(p => +p.db.toFixed(1))
+      })),
+      peaks: peaks.map(p => ({ runId: p.runId, f: +p.f.toFixed(2), db: +p.db.toFixed(2), n: String(p.n ?? '') }))
+    }
+  },
+  loadSnapshot,
   async submission() {
     const shown = runs.filter(r => r.visible && r.points.length)
     return {

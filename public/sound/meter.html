@@ -77,6 +77,11 @@
         <input type="checkbox" id="cleanOn" checked style="width:18px;height:18px">
         자동 정리 — 기록을 멈추면 소리가 켜지고 꺼지는 순간(세로줄)과 1초도 안 되는 잡음 조각을 빼요
       </label>
+      <div class="notice ok hidden row" id="restoreInfo" style="margin-bottom:8px;gap:8px">
+        <span class="grow" id="restoreText"></span>
+        <button class="small" id="resetBtn">모두 지우고 새로 시작</button>
+      </div>
+      <p class="hint" id="draftStatus" style="margin:0 0 6px"></p>
       <div class="row" id="runChips" style="margin-bottom:8px;gap:6px"></div>
       <canvas class="plot" id="sweepCanvas" height="300"></canvas>
       <p class="hint" style="margin-top:6px">기록 중에는 들리는 소리의 진동수(가로)와 세기(세로)가 점으로 쌓여요. 발생기에서 스윕을 틀면 곡선이 그려집니다. 소음보다 충분히 크지 않은 순간은 기록하지 않아요.<br>그래프를 누르면 그 근처의 가장 높은 점이 <b>공명 진동수 후보</b>로 표시돼요.</p>

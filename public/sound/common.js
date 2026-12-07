@@ -32,10 +32,38 @@ export function downloadCsv(filename, header, rows) {
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   const text = [header, ...rows].map(r => r.map(esc).join(',')).join('\r\n')
-  downloadBlob(filename, new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }))
+  return downloadBlob(filename, new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }))
 }
 
-export function downloadBlob(filename, blob) {
+/** 아이폰·아이패드(사파리) — 내려받기 전에 '다운로드할까요?'를 묻는다 */
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
+/** 카카오톡·네이버 등 앱 안 브라우저 — 파일 내려받기가 막히거나 조용히 실패한다 */
+export const inAppBrowser = () => {
+  const ua = navigator.userAgent
+  const hit = /KAKAOTALK|NAVER\(inapp|Line\/|Instagram|FBAN|FBAV|DaumApps|everytimeApp|BAND\//i.exec(ua)
+  return hit ? hit[0].replace(/[\/(].*$/, '') : ''
+}
+
+/**
+ * 파일 저장. 아이폰은 공유 시트(파일에 저장·사진 저장)로, 나머지는 내려받기로.
+ * 실패하면 예외를 던진다 — 부르는 쪽이 안내한다.
+ */
+export async function downloadBlob(filename, blob) {
+  if (!blob) throw new Error('파일을 만들지 못했어요.')
+  if (isIOS() && navigator.canShare) {
+    const file = new File([blob], filename, { type: blob.type })
+    if (navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: filename })
+        return
+      } catch (e) {
+        if (e?.name === 'AbortError') return // 공유 시트를 닫음
+        // 공유가 안 되면 아래 내려받기로
+      }
+    }
+  }
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -43,7 +71,8 @@ export function downloadBlob(filename, blob) {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  // 사파리는 '다운로드할까요?'에 답하는 동안에도 주소가 살아 있어야 한다 — 넉넉히 1분 뒤에 푼다
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
 export function stamp() {

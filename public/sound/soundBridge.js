@@ -11,7 +11,7 @@
 import {
   readBridgeParams, SOUND_BRIDGE, onEssayAuthChanged, getEssayUser, essayLogin, essayLoginErrorMessage,
   essayLogout, loadAssignment, getStudentIdentity, getMyResult, submitSoundResult,
-  essayEmailHash, loadDataSets, findMyTeam, getTeamResult, submitTeamSoundResult
+  essayEmailHash, loadDataSets, findMyTeam, getTeamResult, submitTeamSoundResult, saveSoundDraft, loadSoundDraft
 } from '../js/essayBridge.js'
 
 const $ = id => document.getElementById(id)
@@ -44,6 +44,52 @@ let assignment = null
 let sets = [] // 공동 데이터 반 목록 — 비어 있으면 개인 제출
 let identity = { studentId: '', name: '' }
 const teamMode = () => sets.length > 0
+
+// ── 측정값 자동 저장(DB) ───────────────────────────
+// 기록을 멈추거나 피크를 고칠 때마다(2초 모아서) 과제 계정의 임시 문서에 측정값을 덮어쓴다.
+// 기기 안 저장(meter.js)과 함께 쓴다 — 로그인 전·인터넷이 끊긴 동안은 기기 저장이 지킨다.
+let draftTimer = 0
+let draftReady = false // 서버 기록을 먼저 확인한 뒤에만 덮어쓴다(빈 화면으로 덮어쓰지 않게)
+let serverHasData = false // 비운 상태는 이번에 서버에 기록이 있던 걸 확인했을 때만 올린다('모두 지우고 새로 시작')
+function draftBadge(text, tone = '') {
+  const el = $('draftStatus')
+  if (!el) return
+  el.textContent = text
+  el.style.color = tone === 'err' ? 'var(--danger, #ff6b8a)' : 'var(--text-dim)'
+}
+function scheduleDraft() {
+  if (!draftReady || !getEssayUser()) return
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(async () => {
+    const meter = window.__soundMeter
+    if (!meter || meter.recording) return // 기록을 멈출 때 다시 불린다
+    const snap = meter.snapshot()
+    const empty = !snap.runs.length && !snap.peaks.length
+    if (empty && !serverHasData) return
+    try {
+      await saveSoundDraft(snap)
+      serverHasData = !empty
+      draftBadge(`☁ 측정값을 과제 계정에 저장했어요 (${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`)
+    } catch (e) {
+      console.warn('측정값 서버 저장 실패:', e)
+      draftBadge('☁ 서버 저장 실패 — 이 기기에는 저장돼 있어요. 인터넷이 돌아오면 다시 저장해요.', 'err')
+    }
+  }, 2000)
+}
+async function syncDraft() {
+  const meter = window.__soundMeter
+  if (!meter || draftReady) return
+  try {
+    const d = await loadSoundDraft()
+    // 이 기기에 기록이 없을 때만 서버 기록을 불러온다(다른 기기·새로고침 뒤 이어 하기)
+    if (d?.runs?.length || d?.peaks?.length) serverHasData = true
+    if (d && meter.loadSnapshot(d)) draftBadge('☁ 과제 계정에 저장된 측정값을 불러왔어요.')
+  } catch (e) {
+    console.warn('측정값 불러오기 실패:', e)
+  }
+  draftReady = true
+  scheduleDraft() // 이 기기에만 있던 기록을 서버에도
+}
 
 // ── 반·모둠 고르기 ─────────────────────────────────
 function fillTeams(setId, selected) {
@@ -93,6 +139,8 @@ async function render() {
   $('bridgeLogout').classList.toggle('hidden', !user)
   $('bridgeSubmit').disabled = !user
   if (!user) {
+    draftReady = false
+    draftBadge('')
     $('bridgeTitle').textContent = '과제 계정 연결이 필요해요'
     $('bridgeMeta').textContent = '결과를 과제에 내려면 [과제 계정 연결]을 눌러 essay에서 쓰는 구글 계정을 고르세요.'
     $('teamPick').classList.add('hidden')
@@ -113,6 +161,7 @@ async function render() {
   parts.push(user.email || '')
   $('bridgeMeta').textContent = parts.filter(Boolean).join(' · ')
   identity = await getStudentIdentity().catch(() => ({ studentId: '', name: '' }))
+  syncDraft()
 
   if (await setupTeams(user)) {
     await showTeamStatus()
@@ -176,5 +225,6 @@ if (bridge) {
   $('bridgeSubmit').addEventListener('click', submit)
   $('bridgeSet').addEventListener('change', () => { fillTeams($('bridgeSet').value, null); showTeamStatus() })
   $('bridgeTeam').addEventListener('change', showTeamStatus)
+  window.__soundMeter?.onSave(scheduleDraft)
   onEssayAuthChanged(() => render())
 }

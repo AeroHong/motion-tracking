@@ -341,6 +341,52 @@ export function findMyTeam(sets, me) {
   return null;
 }
 
+// ─── 측정값 자동 저장(소리 측정기) ────────────────────────────
+// 제출 전 측정값이 날아가지 않게 과제 계정의 임시 문서 essaySoundDrafts/{aid}__{uid}에 계속 덮어쓴다.
+// 그래프는 (시간, 진동수, 세기) 점이라 평행 숫자 배열로 넣는다(Firestore는 배열 안 배열 불가).
+// 문서 한도 1 MiB — 넘칠 것 같으면 점을 솎아 낸다.
+const DRAFT_LIMIT = 800 * 1024;
+
+function _thin(snapshot) {
+  let data = snapshot;
+  for (let step = 2; JSON.stringify(data).length > DRAFT_LIMIT && step <= 64; step *= 2) {
+    data = {
+      ...snapshot,
+      runs: snapshot.runs.map(r => {
+        const keep = (_, i) => i % step === 0;
+        return { ...r, t: r.t.filter(keep), f: r.f.filter(keep), db: r.db.filter(keep) };
+      }),
+    };
+  }
+  return data;
+}
+
+export async function saveSoundDraft(snapshot) {
+  const user = getEssayUser();
+  if (!bridge || !user) return false;
+  if (!assignment) await loadAssignment();
+  if (!assignment) return false;
+  const data = _thin(snapshot);
+  await setDoc(doc(essayDb, 'essaySoundDrafts', `${bridge.assignmentId}__${user.uid}`), {
+    assignmentId: bridge.assignmentId,
+    uid:          user.uid,
+    teacherUid:   assignment.createdBy,
+    runs:         data.runs,
+    peaks:        data.peaks,
+    updatedAt:    serverTimestamp(),
+  });
+  return true;
+}
+
+export async function loadSoundDraft() {
+  const user = getEssayUser();
+  if (!bridge || !user) return null;
+  const snap = await getDoc(doc(essayDb, 'essaySoundDrafts', `${bridge.assignmentId}__${user.uid}`));
+  if (!snap.exists()) return null;
+  const d = snap.data();
+  return { ...d, savedAt: d.updatedAt?.toMillis?.() || null };
+}
+
 /** 이 모둠이 이미 낸 결과(없으면 null) — '이미 ○○가 냈어요' 안내용 */
 export async function getTeamResult(setId, team) {
   if (!bridge || !getEssayUser() || !setId || !team) return null;
