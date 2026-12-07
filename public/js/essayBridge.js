@@ -13,7 +13,7 @@
 import { initializeApp }   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut }
                             from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { getFirestore, doc, getDoc, setDoc, serverTimestamp, increment }
+import { getFirestore, doc, getDoc, setDoc, serverTimestamp, increment, collection, query, where, getDocs }
                             from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getStorage, ref, uploadBytes, getDownloadURL }
                             from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js';
@@ -298,6 +298,103 @@ export async function submitSoundResult(r) {
   } catch (e) {
     if (e?.code === 'permission-denied' || e?.code === 'storage/unauthorized') {
       throw new Error('보고서를 이미 제출했거나 과제가 마감되어 실험 결과를 바꿀 수 없습니다.\n수정이 필요하면 선생님께 "재열기"를 요청하세요.');
+    }
+    throw e;
+  }
+}
+
+// ─── 모둠 결과 공유(소리 측정기) ──────────────────────────────
+// 모둠에 측정 기기가 한 대라, 공동 데이터를 쓰는 배정이면 결과를 모둠 문서
+// essayTeamResults/{aid}__{setId}__{team}에 낸다 — 같은 반·모둠 학생 보고서에 모두 들어간다
+// (essay services/teamResults.js). 같은 반이 함께 읽는 문서라 이메일은 넣지 않는다.
+
+/** essay utils/emailHash.js와 똑같은 계산 — 공동 데이터 명단의 emailHash와 대조한다 */
+export async function essayEmailHash(email) {
+  const norm = String(email || '').trim().toLowerCase();
+  if (!norm) return '';
+  const bytes = new TextEncoder().encode(`essay-data:${norm}`);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** 이 배정의 공동 데이터 반 목록 [{id, label, members, status}] (반 이름 순) */
+export async function loadDataSets() {
+  if (!bridge || !getEssayUser()) return [];
+  const snap = await getDocs(query(collection(essayDb, 'essayDataSets'), where('assignmentId', '==', bridge.assignmentId)));
+  const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  list.sort((a, b) => (a.label || '').localeCompare(b.label || '', 'ko', { numeric: true }));
+  return list;
+}
+
+/** 내 반·모둠 찾기 — 이메일 해시 > 학번 > 이름(한 명일 때) 순 (essay findMember와 같은 규칙) */
+export function findMyTeam(sets, me) {
+  for (const s of sets || []) {
+    const list = Object.values(s.members || {}).filter(m => m.team && !m.missing);
+    let m = me.emailHash ? list.find(x => x.emailHash && x.emailHash === me.emailHash) : null;
+    if (!m && me.no) m = list.find(x => x.no && x.no === me.no);
+    if (!m && me.name) {
+      const hits = list.filter(x => x.name === me.name);
+      if (hits.length === 1) m = hits[0];
+    }
+    if (m) return { setId: s.id, team: m.team };
+  }
+  return null;
+}
+
+/** 이 모둠이 이미 낸 결과(없으면 null) — '이미 ○○가 냈어요' 안내용 */
+export async function getTeamResult(setId, team) {
+  if (!bridge || !getEssayUser() || !setId || !team) return null;
+  const snap = await getDoc(doc(essayDb, 'essayTeamResults', `${bridge.assignmentId}__${setId}__${team}`));
+  return snap.exists() ? snap.data() : null;
+}
+
+/**
+ * 모둠 결과 제출 — 그래프 PNG(teamResults/{aid}/{setId}-{team}.png) + 곡선 + 공명 후보.
+ * @param {{setId, setLabel, team, studentName, pngBlob, runs, peaks, band}} r
+ */
+export async function submitTeamSoundResult(r) {
+  const user = getEssayUser();
+  if (!bridge || !user) throw new Error('과제 계정에 로그인해야 합니다.');
+  if (!assignment) await loadAssignment();
+  if (!assignment) throw new Error('과제를 찾을 수 없습니다. 선생님께 링크를 확인해 달라고 하세요.');
+  if (assignment.status === 'closed') throw new Error('마감된 과제라 실험 결과를 제출할 수 없습니다.');
+  const team = Number(r.team);
+  if (!r.setId || !Number.isInteger(team) || team < 1) throw new Error('반과 모둠을 골라 주세요.');
+
+  const aid = bridge.assignmentId;
+  const path = `teamResults/${aid}/${r.setId}-${team}.png`;
+  try {
+    const objRef = ref(essayStorage, path);
+    await uploadBytes(objRef, r.pngBlob, { contentType: 'image/png' });
+    const pngUrl = await getDownloadURL(objRef);
+    const docRef = doc(essayDb, 'essayTeamResults', `${aid}__${r.setId}__${team}`);
+    await setDoc(docRef, {
+      assignmentId: aid,
+      setId:        r.setId,
+      setLabel:     r.setLabel || '',
+      team,
+      teacherUid:   assignment.createdBy,
+      tool:         'sound-lab',
+      mode:         bridge.mode,
+      pngPath:      path,
+      pngUrl,
+      band:         r.band || null,
+      runs: r.runs.map(run => ({
+        name: run.name, color: run.color,
+        points: run.points.map(p => ({ f: +p.f.toFixed(2), db: +p.db.toFixed(2) })),
+      })),
+      peaks: r.peaks.map(p => ({
+        f: +p.f.toFixed(2), db: +p.db.toFixed(2), run: p.run || '',
+        n: Number.isFinite(Number(p.n)) && String(p.n).trim() !== '' ? Number(p.n) : null,
+      })),
+      submittedBy:     user.uid,
+      submittedByName: r.studentName || user.displayName || '',
+      attemptCount: increment(1),
+      updatedAt:    serverTimestamp(),
+    }, { merge: true });
+  } catch (e) {
+    if (e?.code === 'permission-denied' || e?.code === 'storage/unauthorized') {
+      throw new Error('결과를 낼 수 없어요. 과제가 마감됐거나 선생님이 공동 데이터 수집을 마감했어요.');
     }
     throw e;
   }

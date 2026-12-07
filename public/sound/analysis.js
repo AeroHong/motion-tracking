@@ -98,3 +98,30 @@ export function suggestPeaks(points, { binHz = 3, spanHz = 40, prominence = 6, m
   }
   return found
 }
+
+/**
+ * 기록 정리 — 스윕 곡선만 남긴다.
+ *  · 점들을 이어지는 구간으로 나눈다(진동수 차 < gapHz, 시간 차 < gapT).
+ *  · 구간마다 시작·끝 trim초를 자른다 — 소리가 켜지고 꺼지는 순간에는 FFT 창에 소리가 일부만 들어가
+ *    진동수는 그대로인데 세기만 오르내리는 세로줄이 생긴다.
+ *  · trim 뒤에 minDur초보다 짧은 조각(말소리·잡음)은 버린다.
+ * @param {Array<{t,f,db}>} points 시간 순
+ */
+export function cleanRun(points, { gapHz = 15, gapT = 0.3, trim = 0.2, minDur = 1 } = {}) {
+  const segs = []
+  let seg = []
+  for (const p of points) {
+    const prev = seg[seg.length - 1]
+    if (prev && (Math.abs(p.f - prev.f) >= gapHz || p.t - prev.t >= gapT)) { segs.push(seg); seg = [] }
+    seg.push(p)
+  }
+  if (seg.length) segs.push(seg)
+  const out = []
+  for (const s of segs) {
+    const t0 = s[0].t + trim
+    const t1 = s[s.length - 1].t - trim
+    if (t1 - t0 < minDur) continue
+    for (const p of s) if (p.t >= t0 && p.t <= t1) out.push(p)
+  }
+  return out
+}

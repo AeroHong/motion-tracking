@@ -3,7 +3,7 @@
 // 발생기와 연결하지 않아도 된다: 지금 들리는 소리의 진동수를 FFT로 직접 알아내 가로축에 쓰므로
 // 발생기에서 스윕을 틀기만 하면 곡선이 그려진다(올림·내림 모두).
 import { createWakeLock, clamp, fmtHz, downloadCsv, downloadBlob, stamp } from './common.js'
-import { findPeak, rmsDb, snapToLocalMax, suggestPeaks, envelope } from './analysis.js'
+import { findPeak, rmsDb, snapToLocalMax, suggestPeaks, envelope, cleanRun } from './analysis.js'
 
 const $ = id => document.getElementById(id)
 const COLORS = ['#4a9eff', '#ff6b8a', '#3ddc97', '#ffb547', '#b48cff', '#5ee3e3', '#ff9f5a', '#c3e85b']
@@ -108,7 +108,7 @@ function loop() {
     while (levelHistory.length && live.t - levelHistory[0].t > 10) levelHistory.shift()
   }
   if (recording && live && live.snr >= snrMin()) {
-    current.points.push({ t: live.t - current.t0, f: live.freq, db: live.level, rms: live.rms })
+    current.raw.push({ t: live.t - current.t0, f: live.freq, db: live.level, rms: live.rms })
     drawSweep()
     if (current.points.length % 20 === 0) renderChips()
   }
@@ -240,7 +240,9 @@ function autoView() {
   }
   const pad = Math.max(10, (f1 - f0) * 0.03)
   if (f1 - f0 < 40) { f0 -= 20; f1 += 20 }
-  return { f0: Math.max(0, f0 - pad), f1: f1 + pad, d0: Math.floor(d0 - 5), d1: Math.ceil(d1 + 5) }
+  // 세로축은 최소 30 dB 폭 — 평평한 기록의 작은 굴곡(기기·반사)이 큰 봉우리처럼 보이지 않게
+  const top = Math.ceil(d1 + 5)
+  return { f0: Math.max(0, f0 - pad), f1: f1 + pad, d0: Math.min(Math.floor(d0 - 5), top - 30), d1: top }
 }
 
 let sweepBox = null
@@ -321,11 +323,21 @@ function pickAt(evt) {
 }
 
 // ── 기록 ───────────────────────────────────────────
+/** 자동 정리(시작·끝 과도 구간, 짧은 잡음 조각 빼기) — 끄면 원본 그대로 */
+function applyClean(r) {
+  if (!$('cleanOn').checked) { r.points = r.raw; return }
+  const cleaned = cleanRun(r.raw)
+  // 정리하고 남는 게 없으면(아주 짧은 기록) 원본을 둔다
+  r.points = cleaned.length ? cleaned : r.raw
+}
+
 function toggleRec() {
   if (!recording) {
     const id = runs.length ? Math.max(...runs.map(r => r.id)) + 1 : 1
     const name = $('runName').value.trim() || `기록 ${id}`
-    current = { id, name, color: COLORS[(id - 1) % COLORS.length], visible: true, t0: ctx.currentTime, points: [] }
+    // 기록 중에는 points가 raw(원본)와 같은 배열 — 멈출 때 정리한 곡선으로 바꾼다
+    const raw = []
+    current = { id, name, color: COLORS[(id - 1) % COLORS.length], visible: true, t0: ctx.currentTime, raw, points: raw }
     runs.push(current)
     recording = true
     $('recBtn').textContent = '■ 기록 멈춤'
@@ -333,7 +345,8 @@ function toggleRec() {
     $('runName').disabled = true
   } else {
     recording = false
-    if (current && !current.points.length) runs.splice(runs.indexOf(current), 1)
+    if (current && !current.raw.length) runs.splice(runs.indexOf(current), 1)
+    else if (current) applyClean(current)
     current = null
     $('recBtn').textContent = '● 기록 시작'
     $('recBtn').classList.replace('danger', 'primary')
@@ -466,6 +479,10 @@ $('csvBtn').onclick = exportRuns
 $('peaksCsvBtn').onclick = exportPeaks
 $('pngBtn').onclick = exportPng
 $('clearPeaksBtn').onclick = () => { if (peaks.length && confirm('고른 피크를 모두 지울까요?')) { peaks.length = 0; renderPeaks(); drawSweep() } }
+$('cleanOn').addEventListener('change', () => {
+  for (const r of runs) if (r !== current) applyClean(r)
+  renderChips(); drawSweep()
+})
 for (const id of ['bandLo', 'bandHi']) $(id).addEventListener('change', () => { drawSpectrum(); if (!runs.length) drawSweep() })
 window.addEventListener('resize', () => { drawSpectrum(); drawSweep() })
 let leaveOk = false // 과제에 제출한 뒤 작성 화면으로 돌아갈 때는 '나가시겠어요?'를 묻지 않는다
